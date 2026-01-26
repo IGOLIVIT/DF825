@@ -7,7 +7,6 @@ import Foundation
 import SwiftUI
 import Combine
 
-@MainActor
 class GameEngine: ObservableObject {
     @Published var sphere: EnergySphere
     @Published var obstacles: [Obstacle] = []
@@ -18,7 +17,7 @@ class GameEngine: ObservableObject {
     @Published var hitObstacles: Set<UUID> = []
     @Published var landedZone: TargetZone?
     
-    private var displayLink: CADisplayLink?
+    private var gameTimer: Timer?
     private var boardSize: CGSize = .zero
     private var currentDifficulty: Difficulty = .easy
     private var currentLevel: Int = 1
@@ -31,9 +30,9 @@ class GameEngine: ObservableObject {
         self.sphere = EnergySphere(startPosition: CGPoint(x: 200, y: 50))
     }
     
-    nonisolated deinit {
-        // Note: displayLink cleanup is handled in stopGameLoop
-        // which is called when gameState changes
+    deinit {
+        gameTimer?.invalidate()
+        gameTimer = nil
     }
     
     func setBoardSize(_ size: CGSize) {
@@ -152,16 +151,20 @@ class GameEngine: ObservableObject {
     }
     
     private func startGameLoop() {
-        displayLink = CADisplayLink(target: self, selector: #selector(gameLoop))
-        displayLink?.add(to: .main, forMode: .common)
+        stopGameLoop()
+        gameTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.gameLoop()
+            }
+        }
     }
     
     private func stopGameLoop() {
-        displayLink?.invalidate()
-        displayLink = nil
+        gameTimer?.invalidate()
+        gameTimer = nil
     }
     
-    @objc private func gameLoop() {
+    private func gameLoop() {
         guard gameState == .inProgress else {
             stopGameLoop()
             return
@@ -181,9 +184,6 @@ class GameEngine: ObservableObject {
         
         // Check if landed
         checkLanding()
-        
-        // Publish changes
-        objectWillChange.send()
     }
     
     private func handleWallCollisions() {
@@ -274,13 +274,12 @@ class GameEngine: ObservableObject {
                 landedZone = closestZone
             }
             
-            // Complete the game
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                self.gameState = .completed
-            }
-            
             stopGameLoop()
+            
+            // Complete the game after a short delay
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.gameState = .completed
+            }
         }
     }
     
